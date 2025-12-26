@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cosmic Dash</title>
+    <style>
+        :root {
+            --neon-blue: #00f2ff;
+            --neon-pink: #ff00ea;
+            --bg-dark: #0a0a0f;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-dark);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            height: 100%;
+            max-height: 800px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 0 50px rgba(0, 242, 255, 0.2);
+        }
+
+        canvas {
+            background: radial-gradient(circle at center, #1b1b2f 0%, #0a0a0f 100%);
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 0;
+            right: 0;
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 10px var(--neon-blue);
+        }
+
+        #menu {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(10, 10, 15, 0.9);
+            padding: 40px;
+            border: 2px solid var(--neon-blue);
+            border-radius: 20px;
+            box-shadow: 0 0 30px var(--neon-blue);
+            z-index: 10;
+        }
+
+        button {
+            background: transparent;
+            border: 2px solid var(--neon-pink);
+            color: white;
+            padding: 15px 40px;
+            font-size: 20px;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            margin-top: 20px;
+        }
+
+        button:hover {
+            background: var(--neon-pink);
+            box-shadow: 0 0 20px var(--neon-pink);
+        }
+
+        h1 {
+            font-size: 48px;
+            margin: 0 0 10px 0;
+            background: linear-gradient(to right, var(--neon-blue), var(--neon-pink));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui-overlay">
+            <div id="score">Score: 0</div>
+            <div id="high-score">High: 0</div>
+        </div>
+
+        <div id="menu">
+            <h1 id="menu-title">COSMIC DASH</h1>
+            <p id="menu-msg">Dodge asteroids, collect stars!</p>
+            <button id="start-btn">Launch</button>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const highScoreElement = document.getElementById('high-score');
+        const menu = document.getElementById('menu');
+        const menuTitle = document.getElementById('menu-title');
+        const menuMsg = document.getElementById('menu-msg');
+        const startBtn = document.getElementById('start-btn');
+
+        // Game State
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let highScore = 0;
+        let animationId;
+        let speedMultiplier = 1;
+        
+        // Player Setup
+        const player = {
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 40,
+            color: '#00f2ff',
+            targetX: 0,
+            lerpSpeed: 0.15
+        };
+
+        let obstacles = [];
+        let collectibles = [];
+        let particles = [];
+        let stars = []; // Background stars
+
+        // Resize Canvas
+        function resize() {
+            const container = canvas.parentElement;
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            player.x = canvas.width / 2;
+            player.targetX = player.x;
+            player.y = canvas.height - 100;
+            
+            // Re-init background stars
+            stars = [];
+            for (let i = 0; i < 50; i++) {
+                stars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    size: Math.random() * 2,
+                    speed: Math.random() * 2 + 1
+                });
+            }
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Input Handling
+        const handleMove = (e) => {
+            if (gameState !== 'PLAYING') return;
+            let clientX;
+            if (e.touches) {
+                clientX = e.touches[0].clientX;
+            } else {
+                clientX = e.clientX;
+            }
+            const rect = canvas.getBoundingClientRect();
+            player.targetX = clientX - rect.left;
+        };
+
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('touchmove', handleMove);
+        window.addEventListener('keydown', (e) => {
+            if (gameState !== 'PLAYING') return;
+            const step = 40;
+            if (e.key === 'ArrowLeft' || e.key === 'a') player.targetX -= step;
+            if (e.key === 'ArrowRight' || e.key === 'd') player.targetX += step;
+        });
+
+        // Game Logic
+        function spawnObstacle() {
+            if (Math.random() < 0.03 * speedMultiplier) {
+                obstacles.push({
+                    x: Math.random() * (canvas.width - 40),
+                    y: -50,
+                    width: 30 + Math.random() * 30,
+                    height: 30 + Math.random() * 30,
+                    speed: (3 + Math.random() * 3) * speedMultiplier,
+                    angle: Math.random() * Math.PI * 2,
+                    rotSpeed: (Math.random() - 0.5) * 0.1
+                });
+            }
+        }
+
+        function spawnCollectible() {
+            if (Math.random() < 0.01) {
+                collectibles.push({
+                    x: Math.random() * (canvas.width - 30),
+                    y: -50,
+                    size: 15,
+                    speed: 4 * speedMultiplier
+                });
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1.0,
+                    color
+                });
+            }
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            // Update score & speed
+            score += 0.1;
+            const displayScore = Math.floor(score);
+            scoreElement.innerText = `Score: ${displayScore}`;
+            speedMultiplier = 1 + (displayScore / 1000);
+
+            // Move Player (Smooth lerp)
+            player.x += (player.targetX - player.x) * player.lerpSpeed;
+            // Boundary checks
+            if (player.x < player.width/2) player.x = player.width/2;
+            if (player.x > canvas.width - player.width/2) player.x = canvas.width - player.width/2;
+
+            // Update BG Stars
+            stars.forEach(s => {
+                s.y += s.speed * speedMultiplier;
+                if (s.y > canvas.height) {
+                    s.y = -10;
+                    s.x = Math.random() * canvas.width;
+                }
+            });
+
+            // Update Obstacles
+            spawnObstacle();
+            obstacles.forEach((o, index) => {
+                o.y += o.speed;
+                o.angle += o.rotSpeed;
+
+                // Collision with player
+                const dx = player.x - o.x - o.width/2;
+                const dy = player.y - o.y - o.height/2;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                if (distance < (player.width/2 + o.width/2) - 5) {
+                    gameOver();
+                }
+
+                if (o.y > canvas.height) obstacles.splice(index, 1);
+            });
+
+            // Update Collectibles
+            spawnCollectible();
+            collectibles.forEach((c, index) => {
+                c.y += c.speed;
+                const dx = player.x - c.x;
+                const dy = player.y - c.y;
+                if (Math.sqrt(dx*dx + dy*dy) < 30) {
+                    score += 100;
+                    createExplosion(c.x, c.y, '#fff');
+                    collectibles.splice(index, 1);
+                }
+                if (c.y > canvas.height) collectibles.splice(index, 1);
+            });
+
+            // Update Particles
+            particles.forEach((p, index) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.02;
+                if (p.life <= 0) particles.splice(index, 1);
+            });
+
+            draw();
+            animationId = requestAnimationFrame(update);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Stars
+            ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+            stars.forEach(s => {
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw Particles
+            particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x, p.y, 4, 4);
+            });
+            ctx.globalAlpha = 1.0;
+
+            // Draw Collectibles (Stars)
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "yellow";
+            ctx.fillStyle = "yellow";
+            collectibles.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.size / 2, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw Obstacles (Asteroids)
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = "#ff00ea";
+            ctx.strokeStyle = "#ff00ea";
+            ctx.lineWidth = 2;
+            obstacles.forEach(o => {
+                ctx.save();
+                ctx.translate(o.x + o.width/2, o.y + o.height/2);
+                ctx.rotate(o.angle);
+                ctx.strokeRect(-o.width/2, -o.height/2, o.width, o.height);
+                ctx.restore();
+            });
+
+            // Draw Player (Spaceship)
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = player.color;
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y - 25);
+            ctx.lineTo(player.x - 20, player.y + 15);
+            ctx.lineTo(player.x + 20, player.y + 15);
+            ctx.closePath();
+            ctx.fill();
+            
+            // Engine Glow
+            ctx.fillStyle = "white";
+            ctx.beginPath();
+            ctx.arc(player.x, player.y + 15, 5 + Math.random() * 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            cancelAnimationFrame(animationId);
+            createExplosion(player.x, player.y, player.color);
+            
+            if (score > highScore) {
+                highScore = Math.floor(score);
+                highScoreElement.innerText = `High: ${highScore}`;
+            }
+
+            menuTitle.innerText = "CRITICAL FAILURE";
+            menuMsg.innerText = `You traveled ${Math.floor(score)} light years.`;
+            startBtn.innerText = "Try Again";
+            menu.classList.remove('hidden');
+        }
+
+        function startGame() {
+            score = 0;
+            obstacles = [];
+            collectibles = [];
+            particles = [];
+            speedMultiplier = 1;
+            gameState = 'PLAYING';
+            menu.classList.add('hidden');
+            update();
+        }
+
+        startBtn.addEventListener('click', startGame);
+
+        // Initial Draw
+        resize();
+        draw();
+    </script>
+</body>
+</html>
